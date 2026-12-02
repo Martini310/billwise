@@ -1,11 +1,12 @@
 import re
+import socket
 import imaplib
 import email
 from datetime import datetime, date
 from email.utils import parseaddr, parsedate_to_datetime
 from bs4 import BeautifulSoup
 from ..decorators import supplier_log, logger
-from ..class_services import SyncSupplier, FetchSupplier
+from ..class_services import SyncSupplier, FetchSupplier, TransientSyncError, AuthError
 
 __all__ = ['SyncEnea']
 
@@ -41,9 +42,16 @@ class SyncEnea(FetchSupplier, SyncSupplier):
             self.mail = imaplib.IMAP4_SSL(self.account.imap_server or self.IMAP_SERVER, self.IMAP_PORT)
             self.mail.login(self.account.login, self.account.password)
             logger.info('[ENEA] Logged into mailbox')
+        except imaplib.IMAP4.abort as e:
+            # Serwer zerwał połączenie (throttling wp.pl/o2, "socket error: EOF") — ponawialne.
+            logger.warning(f'[ENEA] IMAP przerwany (ponawialne): {e}')
+            raise TransientSyncError(f'Poczta zerwała połączenie (spróbuję ponownie): {e}')
         except imaplib.IMAP4.error as e:
             logger.error(f'[ENEA] IMAP login failed: {e}')
-            raise ValueError(f'Błąd logowania do poczty Enea: {e}')
+            raise AuthError(f'Błąd logowania do poczty Enea: {e}')
+        except (socket.error, OSError) as e:
+            logger.warning(f'[ENEA] Błąd połączenia z pocztą (ponawialne): {e}')
+            raise TransientSyncError(f'Błąd połączenia z pocztą: {e}')
 
     @supplier_log(supplier_name)
     def get_invoices(self, session=None):

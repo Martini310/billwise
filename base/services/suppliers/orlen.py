@@ -1,5 +1,6 @@
 import os
 import re
+import socket
 import imaplib
 import email
 import pdfplumber
@@ -7,7 +8,7 @@ from datetime import datetime
 from email.header import decode_header
 from requests.exceptions import RequestException
 from ..decorators import supplier_log, logger
-from ..class_services import SyncSupplier, FetchSupplier
+from ..class_services import SyncSupplier, FetchSupplier, TransientSyncError, AuthError
 
 # from base.services.class_services import SyncSupplier, FetchSupplier
 
@@ -35,12 +36,19 @@ class SyncOrlen(FetchSupplier, SyncSupplier):
             self.mail.login(self.account.login, self.account.password)
 
             logger.info("Successfully logged in to the email server.")
+        except imaplib.IMAP4.abort as e:
+            # Serwer zerwał połączenie (często throttling wp.pl/o2: "socket error: EOF").
+            # Przejściowe — ponawiamy, nie blokujemy konta.
+            logger.warning(f"[ORLEN] IMAP przerwany (ponawialne): {e}")
+            raise TransientSyncError(f"Poczta zerwała połączenie (spróbuję ponownie): {e}")
         except imaplib.IMAP4.error as e:
-            logger.error(f"IMAP login failed: {e}")
-            raise ValueError(f"Błąd logowania: {e}")
-        except Exception as e:
-            logger.error(f"Login failed: {e}")
-            raise ValueError(f"Login failed: {e}")
+            # NO/BAD — nieprawidłowy login/hasło. Twardy błąd, nie ponawiamy.
+            logger.error(f"[ORLEN] IMAP login failed: {e}")
+            raise AuthError(f"Błąd logowania do poczty: {e}")
+        except (socket.error, OSError) as e:
+            # Timeout/DNS/TLS — przejściowe problemy sieciowe.
+            logger.warning(f"[ORLEN] Błąd połączenia z pocztą (ponawialne): {e}")
+            raise TransientSyncError(f"Błąd połączenia z pocztą: {e}")
 
     @supplier_log(supplier_name)
     def get_invoices(self, session=None):

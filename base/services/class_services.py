@@ -7,6 +7,19 @@ from requests.exceptions import Timeout, RequestException, ConnectionError
 import time
 
 
+class TransientSyncError(Exception):
+    """Błąd przejściowy (zerwane połączenie / EOF IMAP, throttling poczty, chwilowy
+    problem sieciowy). Wart ponowienia w tym samym przebiegu i NIE blokuje konta —
+    synchronizacja spróbuje ponownie w kolejnym cyklu, bez ustawiania notyfikacji."""
+
+
+class AuthError(ValueError):
+    """Twardy błąd logowania (złe dane albo konto zablokowane w portalu). Nie ma sensu
+    ponawiać — konto dostaje notyfikację i jest pomijane w regularnym synchronizowaniu,
+    aż użytkownik naprawi dane/odblokuje konto. Dziedziczy po ValueError, więc istniejąca
+    obsługa błędów (ustawienie notification) działa bez zmian."""
+
+
 class FetchSupplier(ABC):
     """
     Abstract base class representing a supplier from which data can be fetched.
@@ -177,7 +190,7 @@ class SyncSupplier(ABC):
                 # Exit the loop if synchronization is successful
                 return
 
-            except (Timeout, ConnectionError, RequestException) as e:
+            except (Timeout, ConnectionError, RequestException, TransientSyncError) as e:
                 logger.debug(f"Attempt {attempt} failed: {e}")
                 if attempt < max_retries:
                     logger.debug(f"Retrying data synchronization in {retry_delay} seconds...")

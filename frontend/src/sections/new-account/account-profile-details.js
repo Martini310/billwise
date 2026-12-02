@@ -161,13 +161,17 @@ export const AccountProfileDetails = (props) => {
                 ) : (supplierName === 'Enea' || supplierName === 'Orlen') ? (
                   <TextField
                     fullWidth
-                    helperText="Konto pocztowe z e-fakturami; domyślnie imap.wp.pl. Login = e-mail, hasło = hasło do programów pocztowych."
-                    label="Serwer IMAP (opcjonalnie)"
+                    select
+                    SelectProps={{ native: true }}
+                    helperText="Skrzynka z e-fakturami. Login = pełny e-mail, hasło = hasło do programów pocztowych."
+                    label="Poczta z fakturami"
                     name="imap_server"
                     onChange={handleInput}
-                    placeholder="imap.wp.pl"
                     value={post.imap_server}
-                  />
+                  >
+                    <option value="">WP (imap.wp.pl)</option>
+                    <option value="poczta.o2.pl">O2 (poczta.o2.pl)</option>
+                  </TextField>
                 ) : (
                   <TextField fullWidth label="eBOK" name="ebok" disabled value='' />
                 )}

@@ -18,7 +18,7 @@ from datetime import date
 from requests.exceptions import RequestException
 
 from ..decorators import supplier_log, logger
-from ..class_services import SyncSupplier, FetchSupplier
+from ..class_services import SyncSupplier, FetchSupplier, TransientSyncError, AuthError
 
 __all__ = ['SyncPrzedszkole']
 
@@ -61,14 +61,21 @@ class SyncPrzedszkole(FetchSupplier, SyncSupplier):
                 'ctl00$cphContent$txtPassword': self.account.password,
                 'ctl00$cphContent$ButtonLogin': 'Zaloguj',
             }
-            session.post(self.LOGIN_URL, data=data, timeout=30, allow_redirects=True)
+            resp = session.post(self.LOGIN_URL, data=data, timeout=30, allow_redirects=True)
 
             # Potwierdzenie logowania + odczyt kontekstu (dziecko/rok szkolny).
             panel = session.get(self.NALEZNOSCI_URL, timeout=30)
             ptxt = panel.text
             rok = re.search(r'MasterCurrentRok\s*=\s*(\d+)', ptxt)
             if not rok:
-                raise ValueError('Nie można się zalogować przy użyciu podanych danych')
+                # Portal po serii nieudanych logowań blokuje konto. Rozpoznajemy to,
+                # by dać jasny komunikat i NIE ponawiać (AuthError = konto pominięte).
+                if re.search(r'zablokowan', (resp.text or '') + ptxt, re.I):
+                    raise AuthError(
+                        'Konto zablokowane w portalu iPrzedszkole. Zaloguj się ręcznie na '
+                        'iprzedszkole.progman.pl, aby je odblokować, potem wznów synchronizację.'
+                    )
+                raise AuthError('Nie można się zalogować przy użyciu podanych danych')
 
             self.rok_start = int(rok.group(1))
             self.children = self._parse_children(ptxt)
@@ -83,8 +90,9 @@ class SyncPrzedszkole(FetchSupplier, SyncSupplier):
             logger.info(f"[IPRZEDSZKOLE] Zalogowano; rok {self.rok_start}, dzieci: {len(self.children)}")
 
         except RequestException as exc:
-            logger.warning(f"[IPRZEDSZKOLE] Błąd połączenia: {exc}")
-            raise ValueError('Nie można się zalogować przy użyciu podanych danych') from exc
+            # Problem sieciowy z portalem — przejściowy, ponawiamy (nie blokujemy konta).
+            logger.warning(f"[IPRZEDSZKOLE] Błąd połączenia (ponawialne): {exc}")
+            raise TransientSyncError(f'Błąd połączenia z portalem iPrzedszkole: {exc}') from exc
 
     @staticmethod
     def _parse_children(html):
