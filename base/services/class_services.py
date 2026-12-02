@@ -152,13 +152,22 @@ class SyncSupplier(ABC):
                         from ..tasks import send_email_notification
                         from .email_templates import new_invoice_email
                         for invoice in new_invoice_objects:
-                            subject, text, html = new_invoice_email(invoice)
-                            send_email_notification.delay(
-                                to_email=invoice.user.email,
-                                subject=subject,
-                                message=text,
-                                html_message=html,
-                            )
+                            # Powiadomienie e-mail nie może wywrócić synchronizacji:
+                            # gdy broker celery jest nieosiągalny (np. ręczny sync
+                            # z laptopa bez redisa), faktury i tak są już zapisane.
+                            try:
+                                subject, text, html = new_invoice_email(invoice)
+                                send_email_notification.delay(
+                                    to_email=invoice.user.email,
+                                    subject=subject,
+                                    message=text,
+                                    html_message=html,
+                                )
+                            except Exception as mail_exc:  # noqa: BLE001
+                                logger.warning(
+                                    f"[{self.account.supplier.name.upper()}] "
+                                    f"Nie udało się wysłać powiadomienia e-mail: {mail_exc}"
+                                )
 
                     # Update existing invoices in the database if necessary
                     self.update_invoices(invoice_objects)
